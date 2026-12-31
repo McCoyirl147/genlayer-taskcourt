@@ -39,6 +39,14 @@ def _dispute(vm, c, jid):
         c.dispute(jid, "The README was not updated and tests are missing.")
 
 
+def _convene(vm, c, jid):
+    """Both parties close evidence so the jury may be convened inside the evidence window."""
+    for who in (CLIENT, WORKER):
+        with vm.prank(who):
+            c.close_evidence(jid)
+    return c.convene_jury(jid)
+
+
 def test_open_validation(direct_vm, direct_deploy):
     direct_vm.check_pickling = True
     c = direct_deploy("contracts/task_court.py")
@@ -139,7 +147,7 @@ def test_jury_false_then_appeal_changes_reputation(direct_vm, direct_deploy):
         c.submit_evidence(jid, EV_W, "tests are in tests/test_json.py")
     _pages(direct_vm)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("FALSE", ["met", "not_met", "not_met"]))
-    r = json.loads(c.convene_jury(jid))
+    r = json.loads(_convene(direct_vm, c, jid))
     assert r["verdict"] == "FALSE"
     j = json.loads(c.get_job(jid))
     assert j["status"] == "ruled"
@@ -173,7 +181,7 @@ def test_inconsistent_true_becomes_undetermined(direct_vm, direct_deploy):
     _dispute(direct_vm, c, jid)
     _pages(direct_vm)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("TRUE", ["met", "partial", "met"]))
-    assert json.loads(c.convene_jury(jid))["verdict"] == "UNDETERMINED"
+    assert json.loads(_convene(direct_vm, c, jid))["verdict"] == "UNDETERMINED"
 
 
 def test_unavailable_brief_is_undetermined(direct_vm, direct_deploy):
@@ -183,7 +191,7 @@ def test_unavailable_brief_is_undetermined(direct_vm, direct_deploy):
     _dispute(direct_vm, c, jid)
     _pages(direct_vm, brief_status=404)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("TRUE", ["met", "met", "met"]))
-    assert json.loads(c.convene_jury(jid))["verdict"] == "UNDETERMINED"
+    assert json.loads(_convene(direct_vm, c, jid))["verdict"] == "UNDETERMINED"
 
 
 def test_malformed_jury_output_reverts(direct_vm, direct_deploy):
@@ -194,32 +202,127 @@ def test_malformed_jury_output_reverts(direct_vm, direct_deploy):
     _pages(direct_vm)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("MAYBE", ["met", "met", "met"]))
     with direct_vm.expect_revert("Invalid verdict"):
-        c.convene_jury(jid)
+        _convene(direct_vm, c, jid)
     direct_vm.clear_mocks()
     _pages(direct_vm)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("TRUE", ["met"]))
     with direct_vm.expect_revert("one finding per criterion"):
-        c.convene_jury(jid)
+        _convene(direct_vm, c, jid)
     assert json.loads(c.get_job(jid))["status"] == "disputed"
 
 
+def _ruled(vm, c, verdict="TRUE"):
+    jid = _open(vm, c)
+    _deliver(vm, c, jid)
+    _dispute(vm, c, jid)
+    _pages(vm)
+    vm.mock_llm(r"juror in an Internet Court", _ruling(verdict, ["met", "met", "met"] if verdict == "TRUE" else ["not_met", "not_met", "not_met"]))
+    _convene(vm, c, jid)
+    return jid
+
+
+def _later(vm, seconds):
+    from datetime import datetime, timedelta, timezone
+    now = datetime.fromisoformat(str(vm._datetime).replace("Z", "+00:00"))
+    vm.warp((now + timedelta(seconds=seconds)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z"))
+
+
 def test_finalize_rules(direct_vm, direct_deploy):
+    c = direct_deploy("contracts/task_court.py")
+    jid = _ruled(direct_vm, c)
+    # Inside the appeal window a public caller cannot finalize.
+    with direct_vm.prank(PUBLIC):
+        with direct_vm.expect_revert("appeal window is still open"):
+            c.finalize(jid)
+    # The winning client finalizing early only waives its own appeal.
+    with direct_vm.prank(CLIENT):
+        c.finalize(jid)
+    j = json.loads(c.get_job(jid))
+    assert j["status"] == "ruled" and j["appeal_waived"] == {"client": True, "worker": False}
+    # The worker can still appeal.
+    direct_vm.clear_mocks()
+    _pages(direct_vm)
+    direct_vm.mock_llm(r"THIS IS AN APPEAL", _ruling("FALSE", ["not_met", "not_met", "not_met"]))
+    with direct_vm.prank(WORKER):
+        a = json.loads(c.appeal(jid, "The client waived, but I did not."))
+    assert a["final"] is True
+    assert json.loads(c.get_job(jid))["status"] == "final"
+    with direct_vm.prank(CLIENT):
+        with direct_vm.expect_revert("Only a jury ruling can be finalized"):
+            c.finalize(jid)
+
+
+def test_both_parties_waive_finalizes_early(direct_vm, direct_deploy):
+    c = direct_deploy("contracts/task_court.py")
+    jid = _ruled(direct_vm, c)
+    with direct_vm.prank(PUBLIC):
+        with direct_vm.expect_revert("Only the client or the worker can waive"):
+            c.waive_appeal(jid)
+    with direct_vm.prank(WORKER):
+        c.waive_appeal(jid)
+    assert json.loads(c.get_job(jid))["status"] == "ruled"
+    with direct_vm.prank(CLIENT):
+        c.finalize(jid)
+    assert json.loads(c.get_job(jid))["status"] == "final"
+
+
+def test_appeal_window_expiry_allows_finalize(direct_vm, direct_deploy):
+    c = direct_deploy("contracts/task_court.py")
+    jid = _ruled(direct_vm, c, "FALSE")
+    _later(direct_vm, 24 * 3600 - 60)
+    with direct_vm.prank(CLIENT):
+        c.finalize(jid)
+    assert json.loads(c.get_job(jid))["status"] == "ruled"
+    _later(direct_vm, 120)
+    with direct_vm.prank(PUBLIC):
+        c.finalize(jid)
+    assert json.loads(c.get_job(jid))["status"] == "final"
+    with direct_vm.prank(WORKER):
+        with direct_vm.expect_revert("only appeal a jury ruling"):
+            c.appeal(jid, "too late")
+
+
+def test_evidence_window(direct_vm, direct_deploy):
+    c = direct_deploy("contracts/task_court.py")
+    jid = _open(direct_vm, c)
+    _deliver(direct_vm, c, jid)
+    with direct_vm.prank(WORKER):
+        with direct_vm.expect_revert("only be closed while the job is disputed"):
+            c.close_evidence(jid)
+    _dispute(direct_vm, c, jid)
+    _pages(direct_vm)
+    direct_vm.mock_llm(r"juror in an Internet Court", _ruling("FALSE", ["not_met", "not_met", "not_met"]))
+    # Right after the dispute nobody can convene the jury.
+    with direct_vm.expect_revert("evidence window is still open"):
+        c.convene_jury(jid)
+    with direct_vm.prank(PUBLIC):
+        with direct_vm.expect_revert("Only the client or the worker can close evidence"):
+            c.close_evidence(jid)
+    # One side closing is not enough.
+    with direct_vm.prank(CLIENT):
+        c.close_evidence(jid)
+    with direct_vm.prank(WORKER):
+        with direct_vm.expect_revert("evidence window is still open"):
+            c.convene_jury(jid)
+    # The worker can still file evidence, then closes; both closed -> jury allowed.
+    with direct_vm.prank(WORKER):
+        c.submit_evidence(jid, EV_W, "files")
+        c.close_evidence(jid)
+    assert json.loads(c.convene_jury(jid))["verdict"] == "FALSE"
+
+
+def test_evidence_window_expiry_allows_jury(direct_vm, direct_deploy):
     c = direct_deploy("contracts/task_court.py")
     jid = _open(direct_vm, c)
     _deliver(direct_vm, c, jid)
     _dispute(direct_vm, c, jid)
     _pages(direct_vm)
-    direct_vm.mock_llm(r"juror in an Internet Court", _ruling("TRUE", ["met", "met", "met"]))
-    c.convene_jury(jid)
-    with direct_vm.prank(PUBLIC):
-        with direct_vm.expect_revert("Only the client or the worker"):
-            c.finalize(jid)
-    with direct_vm.prank(CLIENT):
-        c.finalize(jid)
-    assert json.loads(c.get_job(jid))["status"] == "final"
-    with direct_vm.prank(WORKER):
-        with direct_vm.expect_revert("only appeal a jury ruling"):
-            c.appeal(jid, "late")
+    direct_vm.mock_llm(r"juror in an Internet Court", _ruling("FALSE", ["not_met", "not_met", "not_met"]))
+    _later(direct_vm, 24 * 3600 - 60)
+    with direct_vm.expect_revert("evidence window is still open"):
+        c.convene_jury(jid)
+    _later(direct_vm, 120)
+    assert json.loads(c.convene_jury(jid))["verdict"] == "FALSE"
 
 
 def test_validator_agreement_rules(direct_vm, direct_deploy):
@@ -229,7 +332,7 @@ def test_validator_agreement_rules(direct_vm, direct_deploy):
     _dispute(direct_vm, c, jid)
     _pages(direct_vm)
     direct_vm.mock_llm(r"juror in an Internet Court", _ruling("FALSE", ["met", "not_met", "partial"]))
-    c.convene_jury(jid)
+    _convene(direct_vm, c, jid)
 
     direct_vm.clear_mocks()
     _pages(direct_vm)

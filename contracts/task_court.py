@@ -3,6 +3,7 @@
 
 import json
 import re
+from datetime import datetime, timezone
 import genlayer as gl
 
 
@@ -32,7 +33,13 @@ import genlayer as gl
 #      Validators must agree on the verdict and on every criterion finding.
 #   6. Settlement split is DERIVED: TRUE -> 100% worker, FALSE -> 100% client,
 #      UNDETERMINED -> 50/50. Recorded for the escrow layer to execute.
+#   4b. Evidence window: the jury can only be convened once both parties have
+#      closed evidence, or once EVIDENCE_WINDOW_SECONDS have passed since the
+#      dispute. Either party may close evidence; nobody can skip the window.
 #   7. One appeal per job by either party; a fresh jury round is final.
+#   7b. Appeal window: a ruling can only be finalized once APPEAL_WINDOW_SECONDS
+#      have passed since the ruling, or once both parties have waived appeal.
+#      One party finalizing early only records that party's waiver.
 #   8. Reputation: each worker's record (jobs, accepted, rejected, splits) is
 #      updated from final outcomes, so marketplaces can read it (ERC-8004 style
 #      reputation feedback).
@@ -48,6 +55,13 @@ MAX_CRITERIA = 8
 MAX_EVIDENCE_PER_SIDE = 3
 _PAGE_CHARS = 4500
 _EVIDENCE_CHARS = 2000
+EVIDENCE_WINDOW_SECONDS = 24 * 3600
+APPEAL_WINDOW_SECONDS = 24 * 3600
+
+
+def _now() -> int:
+    raw = str(gl.message.datetime)
+    return int(datetime.fromisoformat(raw.replace("Z", "+00:00")).astimezone(timezone.utc).timestamp())
 
 
 def _check_url(url: str, label: str) -> str:
@@ -344,6 +358,10 @@ The "criteria" array must contain exactly {n} items, in the same order as above.
                 "deliverable_url": "",
                 "status": "open",
                 "dispute_statement": "",
+                "disputed_at": 0,
+                "evidence_closed": {"client": False, "worker": False},
+                "ruled_at": 0,
+                "appeal_waived": {"client": False, "worker": False},
                 "evidence": [],
                 "rulings": [],
                 "appeal_used": False,
@@ -387,6 +405,7 @@ The "criteria" array must contain exactly {n} items, in the same order as above.
             raise gl.vm.UserError("Dispute statement must be 1-1000 characters")
         j["dispute_statement"] = statement
         j["status"] = "disputed"
+        j["disputed_at"] = _now()
         self._save(j)
 
     @gl.public.write
@@ -419,11 +438,31 @@ The "criteria" array must contain exactly {n} items, in the same order as above.
         self._save(j)
         return len(j["evidence"])
 
+    def _evidence_open(self, j: dict) -> bool:
+        closed = j["evidence_closed"]
+        if closed["client"] and closed["worker"]:
+            return False
+        return _now() < int(j["disputed_at"]) + EVIDENCE_WINDOW_SECONDS
+
+    @gl.public.write
+    def close_evidence(self, job_id: int) -> None:
+        """A party declares it has no more evidence to file."""
+        j = self._load(job_id)
+        role = self._role(j)
+        if role == "public":
+            raise gl.vm.UserError("Only the client or the worker can close evidence")
+        if j["status"] != "disputed":
+            raise gl.vm.UserError("Evidence can only be closed while the job is disputed")
+        j["evidence_closed"][role] = True
+        self._save(j)
+
     @gl.public.write
     def convene_jury(self, job_id: int) -> str:
         j = self._load(job_id)
         if j["status"] != "disputed":
             raise gl.vm.UserError("The jury is only convened for a disputed job")
+        if self._evidence_open(j):
+            raise gl.vm.UserError("The evidence window is still open: both parties must close evidence, or the window must expire")
         result = self._jury(j, {})
         entry = {
             "round": 1,
@@ -435,6 +474,7 @@ The "criteria" array must contain exactly {n} items, in the same order as above.
         }
         j["rulings"].append(entry)
         j["status"] = "ruled"
+        j["ruled_at"] = _now()
         j["settled_by"] = "jury"
         self._settle(j, result["verdict"], "")
         self.total_rulings = gl.u256(int(self.total_rulings) + 1)
@@ -476,14 +516,41 @@ The "criteria" array must contain exactly {n} items, in the same order as above.
         return json.dumps(entry, sort_keys=True)
 
     @gl.public.write
-    def finalize(self, job_id: int) -> None:
-        """Either party accepts the jury ruling without appealing."""
+    def waive_appeal(self, job_id: int) -> None:
+        """A party gives up its own right to appeal. Finalizes once both have waived."""
         j = self._load(job_id)
-        if self._role(j) == "public":
-            raise gl.vm.UserError("Only the client or the worker can finalize")
+        role = self._role(j)
+        if role == "public":
+            raise gl.vm.UserError("Only the client or the worker can waive an appeal")
         if j["status"] != "ruled":
             raise gl.vm.UserError("Only a jury ruling can be finalized")
-        j["status"] = "final"
+        j["appeal_waived"][role] = True
+        if j["appeal_waived"]["client"] and j["appeal_waived"]["worker"]:
+            j["status"] = "final"
+        self._save(j)
+
+    @gl.public.write
+    def finalize(self, job_id: int) -> None:
+        """Make a jury ruling final.
+
+        After the appeal window anyone may finalize. Before it ends, a party
+        calling finalize only waives its own appeal; the ruling becomes final
+        only when both parties have waived, so neither side can remove the
+        other's appeal right.
+        """
+        j = self._load(job_id)
+        if j["status"] != "ruled":
+            raise gl.vm.UserError("Only a jury ruling can be finalized")
+        if _now() >= int(j["ruled_at"]) + APPEAL_WINDOW_SECONDS:
+            j["status"] = "final"
+            self._save(j)
+            return
+        role = self._role(j)
+        if role == "public":
+            raise gl.vm.UserError("The appeal window is still open: only the client or the worker can waive an appeal")
+        j["appeal_waived"][role] = True
+        if j["appeal_waived"]["client"] and j["appeal_waived"]["worker"]:
+            j["status"] = "final"
         self._save(j)
 
     # ----- views ------------------------------------------------------------

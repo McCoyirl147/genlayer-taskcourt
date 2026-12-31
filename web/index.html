@@ -90,10 +90,18 @@ Updates the README</textarea>
 import { createClient } from "https://esm.sh/genlayer-js@2.2.1";
 import { studionet } from "https://esm.sh/genlayer-js@2.2.1/chains";
 
-const ADDRESS = new URLSearchParams(location.search).get("contract") || "0x3599aabb4543b79C02866AbD4351a4d7CE5d7369";
-document.getElementById("contractLine").innerHTML =
-  'Contract <a target="_blank" href="https://explorer-studio.genlayer.com/address/' + ADDRESS + '">' + ADDRESS + '</a> · ' +
-  '<a target="_blank" href="https://studio.genlayer.com/?import-contract=' + ADDRESS + '">open in Studio</a>';
+const DEFAULT_ADDRESS = "0x69b61a4cE6f332A92450d022375742bA6bEEc5ba";
+const requested = new URLSearchParams(location.search).get("contract");
+// Only a 0x-prefixed 40-hex address is accepted; anything else falls back to the default.
+const requestedValid = requested === null || /^0x[0-9a-fA-F]{40}$/.test(requested);
+const ADDRESS = requestedValid && requested !== null ? requested : DEFAULT_ADDRESS;
+{
+  const line = document.getElementById("contractLine");
+  const mk = (href, text) => { const a = document.createElement("a"); a.target = "_blank"; a.rel = "noopener noreferrer"; a.href = href; a.textContent = text; return a; };
+  line.append("Contract ", mk("https://explorer-studio.genlayer.com/address/" + encodeURIComponent(ADDRESS), ADDRESS), " · ",
+    mk("https://studio.genlayer.com/?import-contract=" + encodeURIComponent(ADDRESS), "open in Studio"));
+  if (!requestedValid) line.append(" (ignored an invalid ?contract= value)");
+}
 
 const reader = createClient({ chain: studionet });
 let writer = null;
@@ -114,13 +122,29 @@ async function write(fn, args) {
     status("Sending " + fn + "… validators are reaching consensus, this can take a minute.");
     const hash = await writer.writeContract({ address: ADDRESS, functionName: fn, args, value: 0n });
     status(fn + " sent: " + hash + ". Waiting for consensus…");
-    await writer.waitForTransactionReceipt({ hash, status: "ACCEPTED", retries: 200, interval: 4000 });
-    status(fn + " accepted: " + hash);
+    const rcpt = await writer.waitForTransactionReceipt({ hash, status: "ACCEPTED", retries: 200, interval: 4000 });
+    const exec = executionResult(rcpt);
+    if (exec && exec !== "FINISHED_WITH_RETURN") {
+      status(fn + " was included but the contract call failed (" + exec + "): " + hash, true);
+    } else {
+      status(fn + " accepted" + (exec ? " and executed" : "") + ": " + hash);
+    }
     await loadJobs();
     if (selected) await showJob(selected);
   } catch (e) {
     status(fn + " failed: " + (e?.shortMessage || e?.message || e), true);
   }
+}
+
+function executionResult(rcpt) {
+  if (!rcpt || typeof rcpt !== "object") return "";
+  if (rcpt.txExecutionResultName) return String(rcpt.txExecutionResultName);
+  if (rcpt.tx_execution_result_name) return String(rcpt.tx_execution_result_name);
+  const cd = rcpt.consensus_data || rcpt.consensusData || {};
+  let lr = cd.leader_receipt || cd.leaderReceipt;
+  if (Array.isArray(lr)) lr = lr[0];
+  if (lr && typeof lr === "object") return String(lr.execution_result || lr.executionResult || "");
+  return "";
 }
 
 async function loadJobs() {
@@ -132,7 +156,7 @@ async function loadJobs() {
       const d = document.createElement("div");
       d.className = "job";
       const verdict = j.settlement && j.settlement.verdict ? j.settlement.verdict : j.status;
-      d.innerHTML = '<div class="row"><b>#' + j.id + " " + escapeHtml(j.title) + '</b><span class="pill ' + verdict + '">' + j.status + '</span></div>' +
+      d.innerHTML = '<div class="row"><b>#' + j.id + " " + escapeHtml(j.title) + '</b><span class="pill ' + escapeHtml(verdict) + '">' + escapeHtml(j.status) + '</span></div>' +
         '<div class="muted">worker ' + j.worker.slice(0, 10) + "… · " + (j.price_usdc_cents / 100).toFixed(2) + " USDC</div>";
       d.onclick = () => showJob(j.id);
       $("jobs").appendChild(d);
@@ -148,7 +172,7 @@ async function showJob(id) {
   selected = id;
   const j = await read("get_job", [id]);
   const s = j.settlement || {};
-  let html = "<h3 style='margin:0 0 6px'>#" + j.id + " " + escapeHtml(j.title) + " <span class='pill " + j.status + "'>" + j.status + "</span></h3>";
+  let html = "<h3 style='margin:0 0 6px'>#" + j.id + " " + escapeHtml(j.title) + " <span class='pill " + escapeHtml(j.status) + "'>" + escapeHtml(j.status) + "</span></h3>";
   html += "<div class='muted'>client " + j.client + "<br>worker " + j.worker + "</div>";
   html += "<p><b>Brief:</b> <a target='_blank' href='" + escapeHtml(j.brief_url) + "'>" + escapeHtml(j.brief_url) + "</a></p>";
   if (j.deliverable_url) html += "<p><b>Deliverable:</b> <a target='_blank' href='" + escapeHtml(j.deliverable_url) + "'>" + escapeHtml(j.deliverable_url) + "</a></p>";
@@ -163,7 +187,7 @@ async function showJob(id) {
     html += "<b>Evidence</b><ul>" + j.evidence.map((e) => "<li><span class='muted'>" + e.side + ":</span> <a target='_blank' href='" + escapeHtml(e.url) + "'>" + escapeHtml(e.url) + "</a> " + escapeHtml(e.note) + "</li>").join("") + "</ul>";
   }
   for (const r of j.rulings) {
-    html += "<div class='card' style='margin-top:10px'><div class='row'><b>" + (r.kind === "appeal" ? "Appeal ruling (final)" : "Jury ruling") + "</b><span class='pill " + r.verdict + "'>" + r.verdict + "</span></div><p>" + escapeHtml(r.reasoning) + "</p></div>";
+    html += "<div class='card' style='margin-top:10px'><div class='row'><b>" + (r.kind === "appeal" ? "Appeal ruling (final)" : "Jury ruling") + "</b><span class='pill " + escapeHtml(r.verdict) + "'>" + escapeHtml(r.verdict) + "</span></div><p>" + escapeHtml(r.reasoning) + "</p></div>";
   }
   if (s.verdict) {
     html += "<p><b>Settlement (" + escapeHtml(j.settled_by || "") + "):</b> worker " + (s.worker_usdc_cents / 100).toFixed(2) + " USDC · client refund " + (s.client_usdc_cents / 100).toFixed(2) + " USDC</p>";
@@ -196,12 +220,23 @@ function renderActions(j) {
   if (j.status === "disputed") {
     add("File evidence", "submit_evidence", ["Evidence URL (https)", "Short note"]);
     add("Concede (worker)", "concede");
+    add("Close evidence (party)", "close_evidence");
     const b = document.createElement("button");
     b.textContent = "Convene jury";
     b.onclick = () => write("convene_jury", [j.id]);
     a.appendChild(b);
   }
-  if (j.status === "ruled") { add("Appeal (once)", "appeal", ["Appeal statement"]); add("Finalize", "finalize"); }
+  if (j.status === "ruled") { add("Appeal (once)", "appeal", ["Appeal statement"]); add("Waive my appeal", "waive_appeal"); add("Finalize", "finalize"); }
+  if (j.status === "disputed" && j.evidence_closed) {
+    const n = document.createElement("p"); n.className = "muted";
+    n.textContent = "Evidence closed: client " + (j.evidence_closed.client ? "yes" : "no") + ", worker " + (j.evidence_closed.worker ? "yes" : "no") + ". The jury can be convened once both have closed, or 24 hours after the dispute.";
+    a.appendChild(n);
+  }
+  if (j.status === "ruled" && j.appeal_waived) {
+    const n = document.createElement("p"); n.className = "muted";
+    n.textContent = "Appeal waived: client " + (j.appeal_waived.client ? "yes" : "no") + ", worker " + (j.appeal_waived.worker ? "yes" : "no") + ". Finalizing early only waives your own appeal; the ruling is final after 24 hours or once both parties waive.";
+    a.appendChild(n);
+  }
 }
 
 $("connect").onclick = async () => {
