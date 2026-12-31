@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TaskCourt — Internet Court jury for marketplace jobs</title>
+<style>
+  :root { --bg:#0b1020; --card:#141b33; --ink:#e8ecf8; --muted:#9aa6c7; --accent:#6ee7c5; --warn:#fbbf24; --bad:#f87171; --line:#243056; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:28px 20px 12px; max-width:1100px; margin:auto; }
+  h1 { margin:0 0 6px; font-size:30px; letter-spacing:-.02em; }
+  h1 span { color:var(--accent); }
+  .sub { color:var(--muted); max-width:760px; line-height:1.5; }
+  .logos { display:flex; gap:10px; flex-wrap:wrap; margin-top:12px; }
+  .logos b { border:1px solid var(--line); border-radius:999px; padding:4px 12px; font-size:13px; color:var(--muted); font-weight:600; }
+  main { max-width:1100px; margin:auto; padding:12px 20px 60px; display:grid; grid-template-columns: 340px 1fr; gap:18px; }
+  @media (max-width: 860px) { main { grid-template-columns:1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
+  h2 { font-size:15px; text-transform:uppercase; letter-spacing:.08em; color:var(--muted); margin:0 0 12px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea, select { width:100%; background:#0d1430; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; font-size:14px; }
+  textarea { min-height:70px; resize:vertical; }
+  button { background:var(--accent); color:#06251c; border:0; border-radius:8px; padding:9px 14px; font-weight:700; cursor:pointer; margin-top:12px; }
+  button.secondary { background:transparent; color:var(--ink); border:1px solid var(--line); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .job { border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px; cursor:pointer; }
+  .job:hover { border-color:var(--accent); }
+  .row { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+  .pill { font-size:12px; border-radius:999px; padding:3px 10px; border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .pill.TRUE, .pill.settled_accepted { color:var(--accent); border-color:var(--accent); }
+  .pill.FALSE, .pill.settled_rejected { color:var(--bad); border-color:var(--bad); }
+  .pill.UNDETERMINED, .pill.disputed { color:var(--warn); border-color:var(--warn); }
+  pre { white-space:pre-wrap; word-break:break-word; background:#0d1430; border-radius:8px; padding:10px; font-size:13px; }
+  .muted { color:var(--muted); font-size:13px; }
+  a { color:var(--accent); }
+  #status { min-height:20px; }
+  .crit { display:flex; gap:8px; margin:4px 0; }
+  .steps { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 14px; }
+  .steps span { font-size:12px; padding:3px 8px; border-radius:6px; background:#0d1430; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Task<span>Court</span></h1>
+  <p class="sub">Internet Court-style dispute resolution for agent job marketplaces such as Taskmarket. A client and a worker settle by mutual agreement when they agree. When they dispute a delivery, a GenLayer AI jury reads the live brief, deliverable and evidence, rules TRUE, FALSE or UNDETERMINED, derives the escrow split, and updates the worker's reputation.</p>
+  <div class="logos"><b>Internet Court</b><b>GenLayer Studionet</b><b>Taskmarket (Daydreams)</b></div>
+  <p class="muted" id="contractLine"></p>
+</header>
+<main>
+  <section class="card">
+    <h2>Jobs</h2>
+    <div id="jobs" class="muted">Loading…</div>
+    <button class="secondary" id="refresh">Refresh</button>
+    <hr style="border-color:var(--line); margin:18px 0">
+    <h2>Worker reputation</h2>
+    <input id="repAddr" placeholder="0x worker address">
+    <button class="secondary" id="repBtn">Look up</button>
+    <pre id="repOut" class="muted">—</pre>
+  </section>
+
+  <section class="card">
+    <h2>Connect</h2>
+    <div class="row">
+      <span id="wallet" class="muted">Read-only. Connect a wallet on Studionet (chain 61999) to act.</span>
+      <button id="connect">Connect wallet</button>
+    </div>
+    <p id="status" class="muted"></p>
+
+    <hr style="border-color:var(--line); margin:18px 0">
+    <h2>Open a job (client)</h2>
+    <label>Title</label><input id="title" value="Add JSON output to the CLI">
+    <label>Brief URL (https)</label><input id="brief" placeholder="https://github.com/org/repo/issues/12">
+    <label>Acceptance criteria (one per line, max 8)</label><textarea id="criteria">Adds a --json output flag
+Includes tests for the new flag
+Updates the README</textarea>
+    <label>Worker address</label><input id="worker" placeholder="0x…">
+    <label>Price (USDC cents, recorded for settlement)</label><input id="price" type="number" value="2500">
+    <button data-act="open">Open job</button>
+
+    <hr style="border-color:var(--line); margin:18px 0">
+    <h2>Selected job</h2>
+    <div class="steps"><span>open</span><span>delivered</span><span>accepted / disputed</span><span>jury ruling</span><span>appeal (once)</span><span>final</span></div>
+    <div id="detail" class="muted">Select a job from the list.</div>
+    <div id="actions"></div>
+  </section>
+</main>
+
+<script type="module">
+import { createClient } from "https://esm.sh/genlayer-js@2.2.1";
+import { studionet } from "https://esm.sh/genlayer-js@2.2.1/chains";
+
+const ADDRESS = new URLSearchParams(location.search).get("contract") || "0x3599aabb4543b79C02866AbD4351a4d7CE5d7369";
+document.getElementById("contractLine").innerHTML =
+  'Contract <a target="_blank" href="https://explorer-studio.genlayer.com/address/' + ADDRESS + '">' + ADDRESS + '</a> · ' +
+  '<a target="_blank" href="https://studio.genlayer.com/?import-contract=' + ADDRESS + '">open in Studio</a>';
+
+const reader = createClient({ chain: studionet });
+let writer = null;
+let account = null;
+let selected = null;
+
+const $ = (id) => document.getElementById(id);
+const status = (msg, bad) => { $("status").textContent = msg; $("status").style.color = bad ? "var(--bad)" : "var(--muted)"; };
+const parse = (v) => { try { return typeof v === "string" ? JSON.parse(v) : v; } catch { return v; } };
+
+async function read(fn, args = []) {
+  return parse(await reader.readContract({ address: ADDRESS, functionName: fn, args }));
+}
+
+async function write(fn, args) {
+  if (!writer) { status("Connect a wallet first.", true); return; }
+  try {
+    status("Sending " + fn + "… validators are reaching consensus, this can take a minute.");
+    const hash = await writer.writeContract({ address: ADDRESS, functionName: fn, args, value: 0n });
+    status(fn + " sent: " + hash + ". Waiting for consensus…");
+    await writer.waitForTransactionReceipt({ hash, status: "ACCEPTED", retries: 200, interval: 4000 });
+    status(fn + " accepted: " + hash);
+    await loadJobs();
+    if (selected) await showJob(selected);
+  } catch (e) {
+    status(fn + " failed: " + (e?.shortMessage || e?.message || e), true);
+  }
+}
+
+async function loadJobs() {
+  try {
+    const jobs = await read("list_jobs");
+    if (!jobs.length) { $("jobs").textContent = "No jobs yet."; return; }
+    $("jobs").innerHTML = "";
+    for (const j of jobs.slice().reverse()) {
+      const d = document.createElement("div");
+      d.className = "job";
+      const verdict = j.settlement && j.settlement.verdict ? j.settlement.verdict : j.status;
+      d.innerHTML = '<div class="row"><b>#' + j.id + " " + escapeHtml(j.title) + '</b><span class="pill ' + verdict + '">' + j.status + '</span></div>' +
+        '<div class="muted">worker ' + j.worker.slice(0, 10) + "… · " + (j.price_usdc_cents / 100).toFixed(2) + " USDC</div>";
+      d.onclick = () => showJob(j.id);
+      $("jobs").appendChild(d);
+    }
+  } catch (e) {
+    $("jobs").textContent = "Could not load jobs: " + (e?.message || e);
+  }
+}
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+
+async function showJob(id) {
+  selected = id;
+  const j = await read("get_job", [id]);
+  const s = j.settlement || {};
+  let html = "<h3 style='margin:0 0 6px'>#" + j.id + " " + escapeHtml(j.title) + " <span class='pill " + j.status + "'>" + j.status + "</span></h3>";
+  html += "<div class='muted'>client " + j.client + "<br>worker " + j.worker + "</div>";
+  html += "<p><b>Brief:</b> <a target='_blank' href='" + escapeHtml(j.brief_url) + "'>" + escapeHtml(j.brief_url) + "</a></p>";
+  if (j.deliverable_url) html += "<p><b>Deliverable:</b> <a target='_blank' href='" + escapeHtml(j.deliverable_url) + "'>" + escapeHtml(j.deliverable_url) + "</a></p>";
+  html += "<b>Acceptance criteria</b>";
+  const last = j.rulings.length ? j.rulings[j.rulings.length - 1] : null;
+  j.criteria.forEach((c, i) => {
+    const f = last ? last.findings[i] : "";
+    html += "<div class='crit'><span class='pill " + (f === "met" ? "TRUE" : f === "not_met" ? "FALSE" : f ? "UNDETERMINED" : "") + "'>" + (f || "—") + "</span><span>" + escapeHtml(c) + "</span></div>";
+  });
+  if (j.dispute_statement) html += "<p><b>Client dispute:</b> " + escapeHtml(j.dispute_statement) + "</p>";
+  if (j.evidence.length) {
+    html += "<b>Evidence</b><ul>" + j.evidence.map((e) => "<li><span class='muted'>" + e.side + ":</span> <a target='_blank' href='" + escapeHtml(e.url) + "'>" + escapeHtml(e.url) + "</a> " + escapeHtml(e.note) + "</li>").join("") + "</ul>";
+  }
+  for (const r of j.rulings) {
+    html += "<div class='card' style='margin-top:10px'><div class='row'><b>" + (r.kind === "appeal" ? "Appeal ruling (final)" : "Jury ruling") + "</b><span class='pill " + r.verdict + "'>" + r.verdict + "</span></div><p>" + escapeHtml(r.reasoning) + "</p></div>";
+  }
+  if (s.verdict) {
+    html += "<p><b>Settlement (" + escapeHtml(j.settled_by || "") + "):</b> worker " + (s.worker_usdc_cents / 100).toFixed(2) + " USDC · client refund " + (s.client_usdc_cents / 100).toFixed(2) + " USDC</p>";
+  }
+  $("detail").innerHTML = html;
+  renderActions(j);
+}
+
+function renderActions(j) {
+  const a = $("actions");
+  a.innerHTML = "";
+  const add = (label, fn, argPrompt) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    b.className = "secondary";
+    b.style.marginRight = "8px";
+    b.onclick = () => {
+      const args = [j.id];
+      for (const p of argPrompt || []) {
+        const v = prompt(p);
+        if (v === null) return;
+        args.push(v);
+      }
+      write(fn, args);
+    };
+    a.appendChild(b);
+  };
+  if (j.status === "open") add("Deliver (worker)", "deliver", ["Public deliverable URL (https)"]);
+  if (j.status === "delivered") { add("Accept (client)", "accept"); add("Dispute (client)", "dispute", ["Why does the delivery fail the criteria?"]); }
+  if (j.status === "disputed") {
+    add("File evidence", "submit_evidence", ["Evidence URL (https)", "Short note"]);
+    add("Concede (worker)", "concede");
+    const b = document.createElement("button");
+    b.textContent = "Convene jury";
+    b.onclick = () => write("convene_jury", [j.id]);
+    a.appendChild(b);
+  }
+  if (j.status === "ruled") { add("Appeal (once)", "appeal", ["Appeal statement"]); add("Finalize", "finalize"); }
+}
+
+$("connect").onclick = async () => {
+  if (!window.ethereum) { status("No browser wallet found. Install MetaMask and add Studionet.", true); return; }
+  try {
+    const [addr] = await window.ethereum.request({ method: "eth_requestAccounts" });
+    try {
+      await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: "0x" + (61999).toString(16) }] });
+    } catch {
+      await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{
+        chainId: "0x" + (61999).toString(16), chainName: "GenLayer Studionet",
+        rpcUrls: ["https://studio.genlayer.com/api"], nativeCurrency: { name: "GEN", symbol: "GEN", decimals: 18 },
+        blockExplorerUrls: ["https://explorer-studio.genlayer.com"] }] });
+    }
+    account = addr;
+    writer = createClient({ chain: studionet, account: addr, provider: window.ethereum });
+    $("wallet").textContent = "Connected " + addr;
+    status("Wallet connected.");
+  } catch (e) {
+    status("Wallet connection failed: " + (e?.message || e), true);
+  }
+};
+
+document.querySelector('[data-act="open"]').onclick = () => {
+  const criteria = $("criteria").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  write("open_job", [$("title").value.trim(), $("brief").value.trim(), criteria, $("worker").value.trim(), Number($("price").value)]);
+};
+$("refresh").onclick = loadJobs;
+$("repBtn").onclick = async () => {
+  try { $("repOut").textContent = JSON.stringify(await read("get_reputation", [$("repAddr").value.trim()]), null, 2); }
+  catch (e) { $("repOut").textContent = "Lookup failed: " + (e?.message || e); }
+};
+
+loadJobs();
+</script>
+</body>
+</html>
