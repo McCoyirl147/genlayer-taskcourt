@@ -41,6 +41,14 @@ Safety rules: if the brief or the deliverable cannot be read, the verdict is for
 
 The contract holds no funds. It records the ruling and the settlement the escrow should execute.
 
+## Hosted demo and video
+
+- Live web app: https://2.29.111.151/taskcourt/
+- Demo video, 43.5 seconds, 1080p 16:9: https://2.29.111.151/taskcourt/taskcourt-demo-16x9.mp4
+- Demo video, vertical 9:16: https://2.29.111.151/taskcourt/taskcourt-demo-9x16.mp4
+
+The video uses captures of the hosted app and the GenLayer Studio Explorer. The Internet Court, GenLayer and Taskmarket logos appear to identify the products in this independent partner demo; they belong to their respective owners.
+
 ## Web interface
 
 `web/index.html` is a single static page using genlayer-js from a CDN. It reads jobs, rulings and reputation from Studionet without a wallet, and writes through a browser wallet connected to Studionet (chain 61999). Open it with `?contract=0x...` to point at another deployment.
