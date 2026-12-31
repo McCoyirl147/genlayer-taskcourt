@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-d5iZVqPKKnxpDPgqBUdx/t3tK+EE9nnDgWZCROVO66I=' https://esm.sh; style-src 'unsafe-inline'; connect-src 'self' https://studio.genlayer.com https://esm.sh; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TaskCourt — Internet Court jury for marketplace jobs</title>
 <style>
@@ -37,6 +38,7 @@
   #status { min-height:20px; }
   .crit { display:flex; gap:8px; margin:4px 0; }
   .steps { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 14px; }
+  .alternate-warning { border:1px solid var(--warn); border-radius:10px; padding:12px; color:var(--warn); overflow-wrap:anywhere; }
   .steps span { font-size:12px; padding:3px 8px; border-radius:6px; background:#0d1430; color:var(--muted); }
 </style>
 </head>
@@ -46,6 +48,7 @@
   <p class="sub">Internet Court-style dispute resolution for agent job marketplaces such as Taskmarket. A client and a worker settle by mutual agreement when they agree. When they dispute a delivery, a GenLayer AI jury reads the live brief, deliverable and evidence, rules TRUE, FALSE or UNDETERMINED, derives the escrow split, and updates the worker's reputation.</p>
   <div class="logos"><b>Internet Court</b><b>GenLayer Studionet</b><b>Taskmarket (Daydreams)</b></div>
   <p class="muted" id="contractLine"></p>
+  <p id="contractWarning" class="alternate-warning" role="alert" hidden></p>
 </header>
 <main>
   <section class="card">
@@ -101,6 +104,15 @@ const ADDRESS = requestedValid && requested !== null ? requested : DEFAULT_ADDRE
   line.append("Contract ", mk("https://explorer-studio.genlayer.com/address/" + encodeURIComponent(ADDRESS), ADDRESS), " · ",
     mk("https://studio.genlayer.com/?import-contract=" + encodeURIComponent(ADDRESS), "open in Studio"));
   if (!requestedValid) line.append(" (ignored an invalid ?contract= value)");
+  if (ADDRESS.toLowerCase() !== DEFAULT_ADDRESS.toLowerCase()) {
+    const warning = document.getElementById("contractWarning");
+    warning.append("Warning: you are viewing a different contract, " + ADDRESS + ", not the default TaskCourt deployment. This page does not verify that contract. Check the address before connecting a wallet or sending any transaction. ");
+    const back = document.createElement("a");
+    back.href = location.pathname;
+    back.textContent = "Return to the default TaskCourt contract";
+    warning.appendChild(back);
+    warning.hidden = false;
+  }
 }
 
 const reader = createClient({ chain: studionet });
@@ -156,8 +168,8 @@ async function loadJobs() {
       const d = document.createElement("div");
       d.className = "job";
       const verdict = j.settlement && j.settlement.verdict ? j.settlement.verdict : j.status;
-      d.innerHTML = '<div class="row"><b>#' + j.id + " " + escapeHtml(j.title) + '</b><span class="pill ' + escapeHtml(verdict) + '">' + escapeHtml(j.status) + '</span></div>' +
-        '<div class="muted">worker ' + j.worker.slice(0, 10) + "… · " + (j.price_usdc_cents / 100).toFixed(2) + " USDC</div>";
+      d.innerHTML = '<div class="row"><b>#' + escapeHtml(j.id) + " " + escapeHtml(j.title) + '</b><span class="pill ' + escapeHtml(verdict) + '">' + escapeHtml(j.status) + '</span></div>' +
+        '<div class="muted">worker ' + escapeHtml(String(j.worker).slice(0, 10)) + "… · " + escapeHtml((j.price_usdc_cents / 100).toFixed(2)) + " USDC</div>";
       d.onclick = () => showJob(j.id);
       $("jobs").appendChild(d);
     }
@@ -168,29 +180,41 @@ async function loadJobs() {
 
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
+function contractLink(value) {
+  if (typeof value === "string" && /^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "http:" || url.protocol === "https:") {
+        return "<a target='_blank' rel='noopener noreferrer' href='" + escapeHtml(url.href) + "'>" + escapeHtml(value) + "</a>";
+      }
+    } catch {}
+  }
+  return "<span>" + escapeHtml(value) + " (link disabled)</span>";
+}
+
 async function showJob(id) {
   selected = id;
   const j = await read("get_job", [id]);
   const s = j.settlement || {};
-  let html = "<h3 style='margin:0 0 6px'>#" + j.id + " " + escapeHtml(j.title) + " <span class='pill " + escapeHtml(j.status) + "'>" + escapeHtml(j.status) + "</span></h3>";
-  html += "<div class='muted'>client " + j.client + "<br>worker " + j.worker + "</div>";
-  html += "<p><b>Brief:</b> <a target='_blank' href='" + escapeHtml(j.brief_url) + "'>" + escapeHtml(j.brief_url) + "</a></p>";
-  if (j.deliverable_url) html += "<p><b>Deliverable:</b> <a target='_blank' href='" + escapeHtml(j.deliverable_url) + "'>" + escapeHtml(j.deliverable_url) + "</a></p>";
+  let html = "<h3 style='margin:0 0 6px'>#" + escapeHtml(j.id) + " " + escapeHtml(j.title) + " <span class='pill " + escapeHtml(j.status) + "'>" + escapeHtml(j.status) + "</span></h3>";
+  html += "<div class='muted'>client " + escapeHtml(j.client) + "<br>worker " + escapeHtml(j.worker) + "</div>";
+  html += "<p><b>Brief:</b> " + contractLink(j.brief_url) + "</p>";
+  if (j.deliverable_url) html += "<p><b>Deliverable:</b> " + contractLink(j.deliverable_url) + "</p>";
   html += "<b>Acceptance criteria</b>";
   const last = j.rulings.length ? j.rulings[j.rulings.length - 1] : null;
   j.criteria.forEach((c, i) => {
     const f = last ? last.findings[i] : "";
-    html += "<div class='crit'><span class='pill " + (f === "met" ? "TRUE" : f === "not_met" ? "FALSE" : f ? "UNDETERMINED" : "") + "'>" + (f || "—") + "</span><span>" + escapeHtml(c) + "</span></div>";
+    html += "<div class='crit'><span class='pill " + (f === "met" ? "TRUE" : f === "not_met" ? "FALSE" : f ? "UNDETERMINED" : "") + "'>" + escapeHtml(f || "—") + "</span><span>" + escapeHtml(c) + "</span></div>";
   });
   if (j.dispute_statement) html += "<p><b>Client dispute:</b> " + escapeHtml(j.dispute_statement) + "</p>";
   if (j.evidence.length) {
-    html += "<b>Evidence</b><ul>" + j.evidence.map((e) => "<li><span class='muted'>" + e.side + ":</span> <a target='_blank' href='" + escapeHtml(e.url) + "'>" + escapeHtml(e.url) + "</a> " + escapeHtml(e.note) + "</li>").join("") + "</ul>";
+    html += "<b>Evidence</b><ul>" + j.evidence.map((e) => "<li><span class='muted'>" + escapeHtml(e.side) + ":</span> " + contractLink(e.url) + " " + escapeHtml(e.note) + "</li>").join("") + "</ul>";
   }
   for (const r of j.rulings) {
     html += "<div class='card' style='margin-top:10px'><div class='row'><b>" + (r.kind === "appeal" ? "Appeal ruling (final)" : "Jury ruling") + "</b><span class='pill " + escapeHtml(r.verdict) + "'>" + escapeHtml(r.verdict) + "</span></div><p>" + escapeHtml(r.reasoning) + "</p></div>";
   }
   if (s.verdict) {
-    html += "<p><b>Settlement (" + escapeHtml(j.settled_by || "") + "):</b> worker " + (s.worker_usdc_cents / 100).toFixed(2) + " USDC · client refund " + (s.client_usdc_cents / 100).toFixed(2) + " USDC</p>";
+    html += "<p><b>Settlement (" + escapeHtml(j.settled_by || "") + "):</b> worker " + escapeHtml((s.worker_usdc_cents / 100).toFixed(2)) + " USDC · client refund " + escapeHtml((s.client_usdc_cents / 100).toFixed(2)) + " USDC</p>";
   }
   $("detail").innerHTML = html;
   renderActions(j);

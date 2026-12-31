@@ -47,6 +47,10 @@ Safety rules: if the brief or the deliverable cannot be read, the verdict is for
 
 The contract holds no funds. It records the ruling and the settlement the escrow should execute.
 
+## Known limitations
+
+- **Reputation updates before a ruling is final.** In the current deployment, the worker's reputation and the recorded settlement are updated when the jury issues its first ruling, during the appeal window. An appeal corrects those records afterwards. Rely only on rulings whose status is `final`; any escrow acting on TaskCourt should check `status == "final"`.
+
 ## Hosted demo and video
 
 - Live web app: https://2.29.111.151/taskcourt/
@@ -57,7 +61,7 @@ The video uses captures of the hosted app and the GenLayer Studio Explorer. The 
 
 ## Web interface
 
-`web/index.html` is a single static page using genlayer-js from a CDN. It reads jobs, rulings and reputation from Studionet without a wallet, and writes through a browser wallet connected to Studionet (chain 61999). Open it with `?contract=0x...` to point at another deployment. The parameter is accepted only if it is a 0x-prefixed 40-hex address, and it is rendered as text, never as HTML; any other value is ignored. The page also checks the execution result of a transaction before reporting it as successful. The job actions include closing evidence and waiving an appeal.
+`web/index.html` is a single static page using genlayer-js from a CDN. It reads jobs, rulings and reputation from Studionet without a wallet, and writes through a browser wallet connected to Studionet (chain 61999). Open it with `?contract=0x...` to point at another deployment. The parameter is accepted only if it is a 0x-prefixed 40-hex address, and it is rendered as text, never as HTML; any other value is ignored. If another contract is selected, the page shows a warning. Data returned by any contract is treated as untrusted and escaped before rendering, and links built from contract data allow only http and https URLs. The page also checks the execution result of a transaction before reporting it as successful. The job actions include closing evidence and waiving an appeal.
 
 ```bash
 python3 -m http.server 8080 --directory web
